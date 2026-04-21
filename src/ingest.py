@@ -1,6 +1,4 @@
 """
-src/ingest.py
-
 Responsibility: load the raw CSV into SQLite, nothing else.
 This script is run once (or re-run to refresh the database).
 All downstream code reads from the DB — never from the CSV directly.
