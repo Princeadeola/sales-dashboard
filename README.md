@@ -29,7 +29,7 @@ A production-structured Python project built on the Superstore Sales dataset (~1
 
 Ridge Regression won. With only 429 training rows (monthly aggregates across 12 category/region groups), simpler models generalise better than complex ensemble methods. Metrics are on log-transformed revenue — RMSE of 0.57 in log space.
 
-![Forecast](assets/forecast.png)
+![Forecast](src/assets/forecast.png)
 
 ---
 
