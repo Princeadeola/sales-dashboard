@@ -3,8 +3,8 @@
 An end-to-end data science project: SQL data layer, exploratory analysis,
 machine learning forecasting, and an interactive Streamlit web application.
 
-![Dashboard](assets/dashboard.png)
-![Dashboard](assets/dashboard2.png)
+![Dashboard](src/assets/dashboard.png)
+![Dashboard](src/assets/dashboard2.png)
 
 ---
 
