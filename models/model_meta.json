@@ -1,8 +1,11 @@
 {
-  "model_name": "Linear Regression",
-  "rmse": 0.5932,
-  "mae": 0.4638,
-  "r2": 0.3426,
+  "model_name": "Ridge Regression",
+  "best_params": {
+    "alpha": 10.0
+  },
+  "rmse": 0.5733,
+  "mae": 0.4388,
+  "r2": 0.3859,
   "feature_cols": [
     "year",
     "month_num",

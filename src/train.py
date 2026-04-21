@@ -6,16 +6,15 @@ Reads from data/features.parquet. Writes winning model to models/.
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
-import seaborn as sns
 import joblib
 import os
 import json
 from dotenv import load_dotenv
 
-from sklearn.linear_model import LinearRegression
+from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
-from sklearn.model_selection import TimeSeriesSplit
+from sklearn.model_selection import TimeSeriesSplit, GridSearchCV
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBRegressor
 
@@ -82,7 +81,6 @@ def plot_results(test_df: pd.DataFrame, results: list, output_dir: str) -> None:
     """
     fig, axes = plt.subplots(2, 1, figsize=(16, 10))
 
-    # Actual values inverse-transformed to raw dollars for interpretability
     actual_dollars = np.expm1(test_df[TARGET_COL])
 
     colors = ["#4C72B0", "#55A868", "#C44E52"]
@@ -111,7 +109,6 @@ def plot_results(test_df: pd.DataFrame, results: list, output_dir: str) -> None:
     axes[0].legend()
     axes[0].grid(True, alpha=0.3)
 
-    # Residuals
     for i, result in enumerate(results):
         residuals = test_df[TARGET_COL].values - result["predictions"]
         axes[1].hist(residuals, bins=30, alpha=0.5, label=result["model"], color=colors[i])
@@ -143,39 +140,69 @@ def train(feature_path: str = "data/features.parquet", model_dir: str = "models"
     X_test  = test_df[FEATURE_COLS]
     y_test  = test_df[TARGET_COL]
 
-    # Scale features for Linear Regression
-    # Tree-based models (RF, XGBoost) don't need scaling —
-    # they split on thresholds, not distances. LR does need it.
-    scaler  = StandardScaler()
+    # Scale features — fitted on train only, applied to both splits
+    scaler         = StandardScaler()
     X_train_scaled = scaler.fit_transform(X_train)
     X_test_scaled  = scaler.transform(X_test)
 
-    print("\n[train] Training models...")
+    # TimeSeriesSplit respects time order during cross-validation —
+    # each fold's validation set is always chronologically after its training set
+    tscv = TimeSeriesSplit(n_splits=5)
+
+    print("\n[train] Training models with cross-validated hyperparameter search...")
 
     models = {
-        "Linear Regression": LinearRegression(),
-        "Random Forest":     RandomForestRegressor(n_estimators=200, max_depth=6, random_state=42, n_jobs=-1),
-        "XGBoost":           XGBRegressor(n_estimators=200, max_depth=4, learning_rate=0.05, random_state=42, verbosity=0),
+        "Ridge Regression": GridSearchCV(
+            Ridge(),
+            param_grid={"alpha": [0.1, 1.0, 10.0, 50.0, 100.0]},
+            cv=tscv,
+            scoring="neg_root_mean_squared_error",
+        ),
+        "Random Forest": GridSearchCV(
+            RandomForestRegressor(random_state=42, n_jobs=-1),
+            param_grid={
+                "n_estimators":     [100, 200],
+                "max_depth":        [4, 6, 8],
+                "min_samples_leaf": [2, 4],
+            },
+            cv=tscv,
+            scoring="neg_root_mean_squared_error",
+        ),
+        "XGBoost": GridSearchCV(
+            XGBRegressor(random_state=42, verbosity=0),
+            param_grid={
+                "n_estimators":  [100, 200],
+                "max_depth":     [3, 4, 5],
+                "learning_rate": [0.01, 0.05, 0.1],
+            },
+            cv=tscv,
+            scoring="neg_root_mean_squared_error",
+        ),
     }
 
     results = []
 
     print("\n[train] Evaluation on test set:")
     for name, model in models.items():
-        # Linear Regression uses scaled features; tree models use raw
-        X_tr = X_train_scaled if name == "Linear Regression" else X_train
-        X_te = X_test_scaled  if name == "Linear Regression" else X_test
+        # Ridge uses scaled features — tree models use raw
+        X_tr = X_train_scaled if name == "Ridge Regression" else X_train
+        X_te = X_test_scaled  if name == "Ridge Regression" else X_test
 
         model.fit(X_tr, y_train)
+
+        # GridSearchCV wraps the model — log the best params found
+        print(f"  {name} best params: {model.best_params_}")
+
         result = evaluate(name, model, X_te, y_test)
-        result["model_obj"] = model
+        result["model_obj"]   = model
+        result["best_params"] = model.best_params_
         results.append(result)
 
-    # Select best model by RMSE (lower is better)
+    # Select winner by lowest RMSE on the held-out test set
     best = min(results, key=lambda x: x["rmse"])
     print(f"\n[train] Best model: {best['model']}  (RMSE={best['rmse']:.4f})")
 
-    # Persist the winner and its scaler
+    # Persist winner, scaler, and metadata
     model_path  = os.path.join(model_dir, "best_model.joblib")
     scaler_path = os.path.join(model_dir, "scaler.joblib")
     meta_path   = os.path.join(model_dir, "model_meta.json")
@@ -183,12 +210,12 @@ def train(feature_path: str = "data/features.parquet", model_dir: str = "models"
     joblib.dump(best["model_obj"], model_path)
     joblib.dump(scaler, scaler_path)
 
-    # Save metadata so the app knows which model was selected and its metrics
     meta = {
-        "model_name": best["model"],
-        "rmse": round(best["rmse"], 4),
-        "mae":  round(best["mae"],  4),
-        "r2":   round(best["r2"],   4),
+        "model_name":  best["model"],
+        "best_params": best["best_params"],
+        "rmse":        round(best["rmse"], 4),
+        "mae":         round(best["mae"],  4),
+        "r2":          round(best["r2"],   4),
         "feature_cols": FEATURE_COLS,
         "target_col":   TARGET_COL,
         "train_rows":   len(train_df),
@@ -201,7 +228,7 @@ def train(feature_path: str = "data/features.parquet", model_dir: str = "models"
     print(f"[train] Saved scaler → {scaler_path}")
     print(f"[train] Saved meta   → {meta_path}")
 
-    # Summary comparison table
+    # Final comparison table
     print("\n[train] Model comparison summary:")
     print(f"{'Model':<25} {'RMSE':>8} {'MAE':>8} {'R²':>8}")
     print("-" * 52)
