@@ -21,3 +21,6 @@ models/*.joblib
 
 # macOS junk
 .DS_Store
+
+# VS Code workspace settings
+.vscode/
